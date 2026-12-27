@@ -15,7 +15,7 @@ import java.util.UUID;
 
 /** Proposed provider-side policy. In-memory, one instance per API audience. */
 final class IntegrationTokens {
-    enum Permission { DEVICE_READ, HEMS_READ, HEMS_MEMBERSHIP_CHANGE }
+    enum Permission { DEVICE_READ, HEMS_READ, HEMS_SCHEDULE_READ, HEMS_MEMBERSHIP_CHANGE }
 
     /** Consult current account and resource permissions, even after consent. */
     interface Access {
@@ -96,6 +96,12 @@ final class IntegrationTokens {
     // The resource server selects the audience, target and required action.
     synchronized boolean permits(String bearer, String targetApi, String system, String device,
                                  Permission action) {
+        return action != Permission.HEMS_SCHEDULE_READ
+                && permitsDevice(bearer, targetApi, system, device, action);
+    }
+
+    private boolean permitsDevice(String bearer, String targetApi, String system, String device,
+                                  Permission action) {
         if (!audience.equals(targetApi) || bearer == null || bearer.length() != 43) {
             return false;
         }
@@ -106,6 +112,25 @@ final class IntegrationTokens {
                 && access.allowed(grant.owner, system, device, action)
                 && (action != Permission.HEMS_MEMBERSHIP_CHANGE
                     || access.allowed(grant.owner, system, device, Permission.HEMS_READ));
+    }
+
+    // An AI schedule can reveal activity across the entire home. The provider
+    // supplies the complete current roster from the same snapshot as the
+    // schedule. A single device check cannot authorise this response.
+    synchronized boolean permitsSchedule(String bearer, String targetApi, String system,
+                                         Set<String> currentRoster) {
+        if (currentRoster == null || currentRoster.isEmpty()) {
+            return false;
+        }
+        for (String device : currentRoster) {
+            if (!permitsDevice(bearer, targetApi, system, device, Permission.HEMS_SCHEDULE_READ)) {
+                return false;
+            }
+        }
+        // Require new consent if the membership has changed in either direction.
+        Grant grant = grants.get(digest(bearer));
+        return grant != null && clock.instant().isBefore(grant.expiresAt)
+                && grant.devices.equals(currentRoster);
     }
 
     // The app can revoke one installation by public ID without retrieving its token.

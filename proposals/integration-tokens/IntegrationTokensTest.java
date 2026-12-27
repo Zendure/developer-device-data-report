@@ -12,6 +12,8 @@ import java.util.Set;
 public final class IntegrationTokensTest {
     private static final IntegrationTokens.Permission READ = IntegrationTokens.Permission.DEVICE_READ;
     private static final IntegrationTokens.Permission PLAN = IntegrationTokens.Permission.HEMS_READ;
+    private static final IntegrationTokens.Permission SCHEDULE =
+            IntegrationTokens.Permission.HEMS_SCHEDULE_READ;
     private static final IntegrationTokens.Permission CHANGE =
             IntegrationTokens.Permission.HEMS_MEMBERSHIP_CHANGE;
 
@@ -70,6 +72,26 @@ public final class IntegrationTokensTest {
         } catch (SecurityException expected) {
             // No grant created.
         }
+        current.add(SCHEDULE);
+        Set<String> roster = new HashSet<>(Arrays.asList("a", "b"));
+        IntegrationTokens.Issued viewer = service.issueAfterConsent("owner", "home", roster,
+                EnumSet.of(SCHEDULE));
+        check(service.permitsSchedule(viewer.bearer, "energy-api", "home", roster), "schedule");
+        check(!service.permits(viewer.bearer, "energy-api", "home", "a", SCHEDULE), "single check");
+        check(!service.permitsSchedule(ha.bearer, "energy-api", "home", roster), "separate consent");
+        check(!service.permits(viewer.bearer, "energy-api", "home", "a", CHANGE), "no control");
+        check(!service.permitsSchedule(viewer.bearer, "energy-api", "other", roster), "wrong home");
+        check(!service.permitsSchedule(viewer.bearer, "energy-api", "home", null), "unknown roster");
+        check(!service.permitsSchedule(viewer.bearer, "energy-api", "home",
+                Collections.emptySet()), "empty roster");
+        check(!service.permitsSchedule(viewer.bearer, "energy-api", "home", first), "device left");
+        check(!service.permitsSchedule(viewer.bearer, "energy-api", "home", both), "device joined");
+        current.remove(SCHEDULE);
+        check(!service.permitsSchedule(viewer.bearer, "energy-api", "home", roster), "lost access");
+        current.add(SCHEDULE);
+        service.revoke("owner", viewer.id);
+        check(!service.permitsSchedule(viewer.bearer, "energy-api", "home", roster), "lost grant");
+
         current.remove(PLAN);
         check(!service.permits(ha.bearer, "energy-api", "home", "a", CHANGE), "lost readback");
         current.clear();
